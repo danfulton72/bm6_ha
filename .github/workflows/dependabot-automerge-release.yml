@@ -30,13 +30,27 @@ jobs:
             for (const item of prs) {
               if (item.user?.login !== 'dependabot[bot]' || item.draft) continue;
               const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: item.number });
-              if (!/update-type:\s+version-update:semver-(minor|patch)/i.test(pr.body || '')) continue;
+              // Dependabot records update-type in its commit message, not in the PR description.
+              // Only branches holding nothing but Dependabot's own signed commits qualify.
+              const commits = await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: pr.number, per_page: 100 });
+              if (commits.some((c) => c.author?.login !== "dependabot[bot]" || !c.commit.verification?.verified)) continue;
+              const messages = commits.map((c) => c.commit.message).join("\n");
+              const dependencies = messages.match(/dependency-name:/g) ?? [];
+              const updateTypes = messages.match(/update-type:\s+version-update:semver-\w+/g) ?? [];
+              // Every updated dependency must be declared as a minor or patch update.
+              if (updateTypes.length === 0 || updateTypes.length < dependencies.length || !updateTypes.every((t) => /(minor|patch)$/.test(t))) continue;
               if (pr.mergeable !== true || ['dirty','blocked','behind','draft'].includes(pr.mergeable_state)) continue;
               const { data: checks } = await github.rest.checks.listForRef({ owner, repo, ref: pr.head.sha, per_page: 100 });
               if (!checks.check_runs.length || checks.check_runs.some(c => c.status !== 'completed' || !approved.has(c.conclusion))) continue;
               const { data: statuses } = await github.rest.repos.getCombinedStatusForRef({ owner, repo, ref: pr.head.sha });
               if (statuses.total_count > 0 && statuses.state !== 'success') continue;
-              const { data: merged } = await github.rest.pulls.merge({ owner, repo, pull_number: pr.number, merge_method: 'squash', sha: pr.head.sha, commit_title: `chore(deps): merge Dependabot #${pr.number}` });
+              let merged;
+              try {
+                ({ data: merged } = await github.rest.pulls.merge({ owner, repo, pull_number: pr.number, merge_method: 'squash', sha: pr.head.sha, commit_title: `chore(deps): merge Dependabot #${pr.number}` }));
+              } catch (error) {
+                core.warning(`Could not merge #${pr.number}: ${error.message}`);
+                continue;
+              }
               if (merged.merged) {
                 // A squash merge made with GITHUB_TOKEN does not fire push
                 // workflows. Explicitly dispatch both CI workflows on main;

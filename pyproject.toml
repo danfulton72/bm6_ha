@@ -7,7 +7,7 @@ name = "bm6-ha"
 version = "1.0.0"
 description = "Home Assistant Bluetooth integration for the BM6 Battery Monitor"
 requires-python = ">=3.14.2"
-dependencies = ["homeassistant>=2026.11.1,<2026.12"]
+dependencies = ["homeassistant>=2026.11.1,<2026.13"]
 
 [project.optional-dependencies]
 dev = [
